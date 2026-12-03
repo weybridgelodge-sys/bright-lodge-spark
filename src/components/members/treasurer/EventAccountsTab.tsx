@@ -11,11 +11,11 @@ import { toast } from "@/hooks/use-toast";
 import { Loader2, Plus, Trash2, FileDown, ChevronDown, ChevronRight, Pencil } from "lucide-react";
 import autoTable from "jspdf-autotable";
 import { reportPdfDoc, reportSection, measureTableHeight, drawTracedTable, INK, GOLD, NAVY, MUTED } from "@/lib/treasurer/reports";
-import { saveJsPdf, saveText } from "@/lib/nativeDownload";
+import { saveJsPdfToDevice, saveText } from "@/lib/nativeDownload";
 import { Link } from "react-router-dom";
 import { eventActuals, eventTieOut, defaultTicketPlan, hasReceipts, receivedSplit } from "@/lib/treasurer/eventTieOut";
 import EventBalancesPanel from "@/components/members/treasurer/EventBalancesPanel";
-import { countedGuests, countsForHeadcount, amountDue, lodgeDisplay, paidTicketTotal, pdfSafe, reportGroup, statusLabel } from "@/lib/treasurer/eventBookingReport";
+import { buildAttendeeRows, countedGuests, countsForHeadcount, amountDue, lodgeDisplay, paidTicketTotal, pdfSafe, reportGroup, statusLabel } from "@/lib/treasurer/eventBookingReport";
 import { guestRequestsPreview } from "@/lib/guestRequests";
 import { unitTitle, useUnitProfile } from "@/lib/unitProfile";
 
@@ -615,7 +615,7 @@ export default function EventAccountsTab({ canEdit }: { canEdit: boolean }) {
     }
 
 
-    // Paid group = money received; awaiting = no money yet (incl. unknown status); cancelled/expired are left out.
+    // Paid group = money received or no charge; awaiting = money still due; cancelled/expired are left out.
     const now = Date.now();
     const paidRows = bookings.filter((b) => reportGroup(b, now) === "paid");
     const awaitingRows = bookings.filter((b) => reportGroup(b, now) === "awaiting");
@@ -625,25 +625,26 @@ export default function EventAccountsTab({ canEdit }: { canEdit: boolean }) {
       return req ? `${name}\nRequest: ${pdfSafe(req)}` : name;
     };
     const _t3 = {
-      head: [["Payer", "Lodge", "Tickets", "Deposit", "Balance", "Received", "Status"]],
+      head: [["Payer", "Source", "Lodge", "Tickets", "Deposit", "Balance", "Received", "Status"]],
       body: paidRows.length ? paidRows.map((b) => [
         payerCell(b),
+        b.source === "public" ? "Online" : "Manual",
         pdfSafe(lodgeOf(b)),
         String(b.ticket_count),
         money(b.deposit_pence),
         money(b.balance_pence),
         money((b.deposit_paid ? b.deposit_pence : 0) + (b.balance_paid ? b.balance_pence : 0)),
         statusLabel(b),
-      ]) : [["No paid bookings yet", "", "", "", "", "", ""]],
-      foot: [["Total", "", String(paidTicketTotal(bookings, now)), "", "", money(expectedIncome), ""]],
+      ]) : [["No paid bookings yet", "", "", "", "", "", "", ""]],
+      foot: [["Total", "", "", String(paidTicketTotal(bookings, now)), "", "", money(expectedIncome), ""]],
       margin: { top: margin, left: margin, right: margin, bottom: 60 },
       styles: { font: "helvetica", fontSize: 8, cellPadding: 4, textColor: INK, lineColor: [220, 215, 200], lineWidth: 0.4, overflow: "linebreak" },
       headStyles: { fillColor: GOLD, textColor: NAVY, fontStyle: "bold" },
       footStyles: { fillColor: [250, 247, 238], textColor: INK, fontStyle: "bold" },
       theme: "grid",
       columnStyles: {
-        0: { cellWidth: 135 }, 1: { cellWidth: 95 }, 2: { halign: "right", cellWidth: 40 },
-        3: { halign: "right" }, 4: { halign: "right" }, 5: { halign: "right" }, 6: { cellWidth: 55 },
+        0: { cellWidth: 120 }, 1: { cellWidth: 45 }, 2: { cellWidth: 85 }, 3: { halign: "right", cellWidth: 35 },
+        4: { halign: "right", cellWidth: 60 }, 5: { halign: "right", cellWidth: 60 }, 6: { halign: "right", cellWidth: 60 }, 7: { cellWidth: 50 },
       },
     };
     // Heading travels with its table (measured first).
@@ -683,8 +684,34 @@ export default function EventAccountsTab({ canEdit }: { canEdit: boolean }) {
     doc.setFontSize(8);
     doc.text("Catering figures are computed live from guest entries and are not stored.", margin, y + 46);
 
+    const attendeeRows = buildAttendeeRows(guests, bookings, (event as any)?.hosting_lodges, owningLodge, now);
+    doc.addPage();
+    const attendeeY = reportSection(doc, pageW, margin, margin, "Attendee list");
+    autoTable(doc, {
+      startY: attendeeY,
+      head: [["Name", "Booked by", "Lodge", "Menu", "Allergies / requests", "F / VIP", "Wine / Seating"]],
+      body: attendeeRows.map((row) => [row.name, row.bookedBy, row.lodge, row.menu, row.allergies, row.flags, row.wineSeating]),
+      showHead: "everyPage",
+      margin: { top: margin, left: margin, right: margin, bottom: 60 },
+      styles: { font: "helvetica", fontSize: 7, cellPadding: 3, textColor: INK, lineColor: [220, 215, 200], lineWidth: 0.4, overflow: "linebreak" },
+      headStyles: { fillColor: GOLD, textColor: NAVY, fontStyle: "bold" },
+      alternateRowStyles: { fillColor: [250, 247, 238] },
+      theme: "grid",
+      rowPageBreak: "avoid",
+      columnStyles: {
+        0: { cellWidth: 105 }, 1: { cellWidth: 80 }, 2: { cellWidth: 70 }, 3: { cellWidth: 55 },
+        4: { cellWidth: 80 }, 5: { cellWidth: 35 }, 6: { cellWidth: 90 },
+      },
+    });
+    let attendeeTotalY = (doc as any).lastAutoTable.finalY + 14;
+    if (attendeeTotalY > doc.internal.pageSize.getHeight() - 60) { doc.addPage(); attendeeTotalY = margin; }
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(9);
+    doc.setTextColor(...INK);
+    doc.text(pdfSafe(`Total attendees: ${attendeeRows.length}`), margin, attendeeTotalY);
+
     finish();
-    await saveJsPdf(doc, `event-account-${event.name.toLowerCase().replace(/\s+/g, "-")}.pdf`);
+    await saveJsPdfToDevice(doc, `event-account-${event.name.toLowerCase().replace(/\s+/g, "-")}.pdf`);
   };
 
   if (loading) {

@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
-import { reportGroup, paidTicketTotal, lodgeDisplay, statusLabel, isPdfSafe, amountDue } from "@/lib/treasurer/eventBookingReport";
+import { buildAttendeeRows, isNoCharge, reportGroup, paidTicketTotal, lodgeDisplay, statusLabel, isPdfSafe, amountDue } from "@/lib/treasurer/eventBookingReport";
 import { parseGuestRequests, cleanGuestRequests, guestRequestsPreview } from "@/lib/guestRequests";
 import { validateEventForm } from "@/lib/formErrors";
 import { buildDuplicatePayload } from "@/lib/eventDuplicate";
@@ -34,6 +34,81 @@ describe("event account PDF: paid vs awaiting", () => {
     expect(paidTicketTotal([r], NOW)).toBe(0);
   });
   it("amount due is what is left", () => expect(amountDue(pending)).toBe(3590));
+});
+
+describe("event account PDF: no-charge bookings", () => {
+  const noCharge = {
+    ...base,
+    payment_status: "pending",
+    payment_method: "manual",
+    balance_pence: 0,
+    total_pence: null,
+    ticket_count: 2,
+  };
+  it("a manual £0 booking is paid, labelled No charge, and counts its tickets", () => {
+    expect(isNoCharge(noCharge)).toBe(true);
+    expect(reportGroup(noCharge, NOW)).toBe("paid");
+    expect(statusLabel(noCharge)).toBe("No charge");
+    expect(paidTicketTotal([noCharge], NOW)).toBe(2);
+  });
+  it("refunded and cancelled £0 bookings do not count", () => {
+    const refunded = { ...noCharge, payment_status: "refunded" };
+    const cancelled = { ...noCharge, payment_status: "cancelled" };
+    expect(isNoCharge(refunded)).toBe(false);
+    expect(isNoCharge(cancelled)).toBe(false);
+    expect(reportGroup(cancelled, NOW)).toBe("hidden");
+    expect(paidTicketTotal([noCharge, refunded, cancelled], NOW)).toBe(2);
+  });
+  it("a lapsed £0 card hold stays hidden", () => {
+    const lapsed = { ...noCharge, payment_method: "card", created_at: "2026-10-25T19:00:00Z" };
+    expect(reportGroup(lapsed, NOW)).toBe("hidden");
+    expect(paidTicketTotal([lapsed], NOW)).toBe(0);
+  });
+});
+
+describe("event account PDF: attendee rows", () => {
+  const bookingBase = {
+    ...base,
+    balance_paid: true,
+    amount_paid_pence: 3590,
+    payment_status: "paid",
+  };
+  const bookings = [
+    { ...bookingBase, id: "b1", payer_name: "Alice Brown", ticket_count: 2, lodge_label: "Weybridge", guest_requests: "Seat with family" },
+    { ...base, id: "b2", payer_name: "Charlie Doe", ticket_count: 1, payment_method: "manual", payment_status: "pending", balance_pence: 0, total_pence: null },
+    { ...bookingBase, id: "b3", payer_name: "Cancelled Person", ticket_count: 1, payment_status: "cancelled" },
+    { ...bookingBase, id: "b4", payer_name: "Refunded Person", ticket_count: 1, payment_status: "refunded" },
+  ];
+  const guests = [
+    { booking_id: "b1", name: "John Smith", allergies: "No dairy", menu_choice: "Beef", wine_preorder: "Red", seating_preference: "Near door", is_female: true, is_vip: true },
+    { booking_id: "b1", name: "  ", menu_choice: "Ignored blank row" },
+    { booking_id: "b2", name: "alice smith", menu_choice: "Fish" },
+    { booking_id: "b3", name: "Zed Alpha" },
+    { booking_id: "b4", name: "Zed Beta" },
+  ];
+
+  it("sorts by surname then first name and puts missing-name placeholders last", () => {
+    const rows = buildAttendeeRows(guests, bookings, ["Weybridge Lodge No. 6787"], "Weybridge Lodge No. 6787", NOW);
+    expect(rows.map((row) => row.name)).toEqual([
+      "alice smith",
+      "John Smith",
+      "Guest of Alice Brown (name TBC)",
+    ]);
+    expect(rows).toHaveLength(3);
+  });
+
+  it("includes manual no-charge guests and all requested attendee columns", () => {
+    const rows = buildAttendeeRows(guests, bookings, ["Weybridge Lodge No. 6787"], "Weybridge Lodge No. 6787", NOW);
+    expect(rows[0]).toMatchObject({ name: "alice smith", bookedBy: "Charlie Doe", menu: "Fish" });
+    expect(rows[1]).toMatchObject({
+      bookedBy: "Alice Brown",
+      lodge: "Weybridge Lodge No. 6787",
+      allergies: "No dairy; Seat with family",
+      flags: "F, VIP",
+      wineSeating: "Red; Near door",
+    });
+    expect(rows.some((row) => row.bookedBy === "Cancelled Person" || row.bookedBy === "Refunded Person")).toBe(false);
+  });
 });
 
 describe("PDF uses only drawable characters", () => {
