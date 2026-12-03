@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
-import { buildAttendeeRows, isNoCharge, reportGroup, paidTicketTotal, lodgeDisplay, statusLabel, isPdfSafe, amountDue } from "@/lib/treasurer/eventBookingReport";
+import { attendeeTypeCounts, buildAttendeeRows, buildChildrenGiftRows, childAgeError, CHILD_AGE_MESSAGE, isNoCharge, reportGroup, paidTicketTotal, lodgeDisplay, statusLabel, isPdfSafe, amountDue } from "@/lib/treasurer/eventBookingReport";
 import { parseGuestRequests, cleanGuestRequests, guestRequestsPreview } from "@/lib/guestRequests";
 import { validateEventForm } from "@/lib/formErrors";
 import { buildDuplicatePayload } from "@/lib/eventDuplicate";
@@ -108,6 +108,73 @@ describe("event account PDF: attendee rows", () => {
       wineSeating: "Red; Near door",
     });
     expect(rows.some((row) => row.bookedBy === "Cancelled Person" || row.bookedBy === "Refunded Person")).toBe(false);
+  });
+});
+
+describe("event account PDF: child tickets and Santa gifts", () => {
+  const bookingBase = {
+    ...base,
+    balance_paid: true,
+    amount_paid_pence: 3590,
+    payment_status: "paid",
+  };
+  const bookings = [
+    { ...bookingBase, id: "adult", payer_name: "Adult Booker", ticket_count: 2 },
+    { ...bookingBase, id: "child", payer_name: "Child Booker", ticket_count: 1 },
+    { ...bookingBase, id: "refunded", payer_name: "Refunded Booker", ticket_count: 1, payment_status: "refunded" },
+  ];
+  const guests = [
+    { booking_id: "adult", name: "Zoe Adult", is_child: false, age: null },
+    { booking_id: "child", name: "Bobby Young", is_child: true, age: 2, allergies: "No dairy" },
+    { booking_id: "refunded", name: "Refunded Child", is_child: true, age: 4 },
+  ];
+
+  it("shows adult and child ticket types, child age, and an adult placeholder", () => {
+    const rows = buildAttendeeRows(guests, bookings, [], "", NOW);
+    expect(rows.find((row) => row.name === "Zoe Adult")).toMatchObject({ ticket: "Adult", age: "" });
+    expect(rows.find((row) => row.name === "Bobby Young")).toMatchObject({ ticket: "Child (under 12)", age: "2" });
+    expect(rows.find((row) => row.name === "Guest of Adult Booker (name TBC)")).toMatchObject({ ticket: "Adult", age: "" });
+  });
+
+  it("builds the children box and counts adults, children and placeholders without refunded bookings", () => {
+    const rows = buildAttendeeRows(guests, bookings, [], "", NOW);
+    expect(buildChildrenGiftRows(rows)).toEqual([
+      { name: "Bobby Young", age: "2", bookedBy: "Child Booker", allergies: "No dairy", ageValue: 2 },
+    ]);
+    expect(attendeeTypeCounts(rows)).toEqual({ adults: 2, children: 1 });
+    expect(rows).toHaveLength(3);
+    expect(rows.some((row) => row.bookedBy === "Refunded Booker")).toBe(false);
+  });
+
+  it("sorts Santa gift rows by age then name", () => {
+    const sortingGuests = [
+      { booking_id: "child", name: "Alice Seven", is_child: true, age: 7 },
+      { booking_id: "child", name: "Zoe Two", is_child: true, age: 2 },
+      { booking_id: "child", name: "Amy Two", is_child: true, age: 2 },
+    ];
+    const rows = buildAttendeeRows(sortingGuests, [{ ...bookingBase, id: "child", payer_name: "Child Booker", ticket_count: 3 }], [], "", NOW);
+    expect(buildChildrenGiftRows(rows).map((row) => row.name)).toEqual(["Amy Two", "Zoe Two", "Alice Seven"]);
+  });
+
+  it("leaves the ticket blank for a stored placeholder with no known type", () => {
+    const rows = buildAttendeeRows([{ booking_id: "adult", name: "", is_child: null }], [bookings[0]], [], "", NOW);
+    expect(rows.find((row) => row.name === "Guest of Adult Booker (name TBC)" && row.ticket === "")).toBeDefined();
+  });
+});
+
+describe("child age validation", () => {
+  it("requires a whole-number age from 0 to 12 for children", () => {
+    expect(childAgeError(true, "")).toBe(CHILD_AGE_MESSAGE);
+    expect(childAgeError(true, null)).toBe(CHILD_AGE_MESSAGE);
+    expect(childAgeError(true, -1)).toBe(CHILD_AGE_MESSAGE);
+    expect(childAgeError(true, 13)).toBe(CHILD_AGE_MESSAGE);
+    expect(childAgeError(true, 2.5)).toBe(CHILD_AGE_MESSAGE);
+    expect(childAgeError(true, 0)).toBeNull();
+    expect(childAgeError(true, "12")).toBeNull();
+  });
+  it("does not require or retain an adult age", () => {
+    expect(childAgeError(false, "")).toBeNull();
+    expect(childAgeError(false, 99)).toBeNull();
   });
 });
 

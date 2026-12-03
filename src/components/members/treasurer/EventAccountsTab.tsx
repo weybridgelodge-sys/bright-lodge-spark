@@ -15,7 +15,7 @@ import { saveJsPdfToDevice, saveText } from "@/lib/nativeDownload";
 import { Link } from "react-router-dom";
 import { eventActuals, eventTieOut, defaultTicketPlan, hasReceipts, receivedSplit } from "@/lib/treasurer/eventTieOut";
 import EventBalancesPanel from "@/components/members/treasurer/EventBalancesPanel";
-import { buildAttendeeRows, countedGuests, countsForHeadcount, amountDue, lodgeDisplay, paidTicketTotal, pdfSafe, reportGroup, statusLabel } from "@/lib/treasurer/eventBookingReport";
+import { attendeeTypeCounts, buildAttendeeRows, buildChildrenGiftRows, childAgeError, countedGuests, countsForHeadcount, amountDue, lodgeDisplay, paidTicketTotal, pdfSafe, reportGroup, statusLabel } from "@/lib/treasurer/eventBookingReport";
 import { guestRequestsPreview } from "@/lib/guestRequests";
 import { unitTitle, useUnitProfile } from "@/lib/unitProfile";
 
@@ -67,6 +67,7 @@ type Guest = {
   id: string; booking_id: string; name: string | null; seating_preference: string | null;
   menu_choice: string | null; allergies: string | null; wine_preorder: string | null;
   is_female: boolean; is_vip: boolean;
+  age?: number | null; is_child?: boolean | null;
 };
 type ActualLine = {
   event_id: string; debit_pence: number; credit_pence: number; description: string | null;
@@ -432,13 +433,15 @@ export default function EventAccountsTab({ canEdit }: { canEdit: boolean }) {
   const openGuest = (bookingId: string, g?: Guest) => {
     setGuestDraft(g ? { ...g } : {
       booking_id: bookingId, name: "", seating_preference: "", menu_choice: "", allergies: "", wine_preorder: "",
-      is_female: false, is_vip: false,
+      is_female: false, is_vip: false, is_child: false, age: null,
     });
     setGuestDialog(true);
   };
 
   const saveGuest = async () => {
     const d = guestDraft;
+    const ageError = childAgeError(!!d.is_child, d.age);
+    if (ageError) { toast({ title: ageError, variant: "destructive" }); return; }
     const payload = {
       booking_id: d.booking_id,
       name: (d.name || "").trim() || null,
@@ -448,6 +451,8 @@ export default function EventAccountsTab({ canEdit }: { canEdit: boolean }) {
       wine_preorder: (d.wine_preorder || "").trim() || null,
       is_female: !!d.is_female,
       is_vip: !!d.is_vip,
+      is_child: !!d.is_child,
+      age: d.is_child ? Number(d.age) : null,
     };
     const { error } = d.id
       ? await supabase.from("event_guests" as any).update(payload).eq("id", d.id)
@@ -685,12 +690,36 @@ export default function EventAccountsTab({ canEdit }: { canEdit: boolean }) {
     doc.text("Catering figures are computed live from guest entries and are not stored.", margin, y + 46);
 
     const attendeeRows = buildAttendeeRows(guests, bookings, (event as any)?.hosting_lodges, owningLodge, now);
+    const childrenGiftRows = buildChildrenGiftRows(attendeeRows);
+    const attendeeCounts = attendeeTypeCounts(attendeeRows);
     doc.addPage();
-    const attendeeY = reportSection(doc, pageW, margin, margin, "Attendee list");
+    let attendeeY = reportSection(doc, pageW, margin, margin, "Attendee list");
     autoTable(doc, {
       startY: attendeeY,
-      head: [["Name", "Booked by", "Lodge", "Menu", "Allergies / requests", "F / VIP", "Wine / Seating"]],
-      body: attendeeRows.map((row) => [row.name, row.bookedBy, row.lodge, row.menu, row.allergies, row.flags, row.wineSeating]),
+      head: [
+        [{ content: "Children - Santa gifts", colSpan: 4 }],
+        ["Name", "Age", "Booked by", "Allergies / requests"],
+      ],
+      body: childrenGiftRows.length
+        ? childrenGiftRows.map((row) => [row.name, row.age, row.bookedBy, row.allergies])
+        : [[{ content: "No children booked.", colSpan: 4 }]],
+      foot: [[{ content: `Total children: ${attendeeCounts.children}`, colSpan: 4 }]],
+      margin: { top: margin, left: margin, right: margin, bottom: 60 },
+      styles: { font: "helvetica", fontSize: 8, cellPadding: 4, textColor: INK, lineColor: [220, 215, 200], lineWidth: 0.4, overflow: "linebreak" },
+      headStyles: { fillColor: GOLD, textColor: NAVY, fontStyle: "bold" },
+      footStyles: { fillColor: [250, 247, 238], textColor: INK, fontStyle: "bold" },
+      alternateRowStyles: { fillColor: [250, 247, 238] },
+      theme: "grid",
+      rowPageBreak: "avoid",
+      columnStyles: {
+        0: { cellWidth: 130 }, 1: { cellWidth: 35 }, 2: { cellWidth: 120 }, 3: { cellWidth: 230 },
+      },
+    });
+    attendeeY = (doc as any).lastAutoTable.finalY + 14;
+    autoTable(doc, {
+      startY: attendeeY,
+      head: [["Name", "Ticket", "Age", "Allergies / requests", "Booked by", "Lodge", "Menu", "F / VIP", "Wine / Seating"]],
+      body: attendeeRows.map((row) => [row.name, row.ticket, row.age, row.allergies, row.bookedBy, row.lodge, row.menu, row.flags, row.wineSeating]),
       showHead: "everyPage",
       margin: { top: margin, left: margin, right: margin, bottom: 60 },
       styles: { font: "helvetica", fontSize: 7, cellPadding: 3, textColor: INK, lineColor: [220, 215, 200], lineWidth: 0.4, overflow: "linebreak" },
@@ -699,8 +728,8 @@ export default function EventAccountsTab({ canEdit }: { canEdit: boolean }) {
       theme: "grid",
       rowPageBreak: "avoid",
       columnStyles: {
-        0: { cellWidth: 105 }, 1: { cellWidth: 80 }, 2: { cellWidth: 70 }, 3: { cellWidth: 55 },
-        4: { cellWidth: 80 }, 5: { cellWidth: 35 }, 6: { cellWidth: 90 },
+        0: { cellWidth: 90 }, 1: { cellWidth: 58 }, 2: { cellWidth: 25 }, 3: { cellWidth: 72 },
+        4: { cellWidth: 65 }, 5: { cellWidth: 55 }, 6: { cellWidth: 45 }, 7: { cellWidth: 30 }, 8: { cellWidth: 75 },
       },
     });
     let attendeeTotalY = (doc as any).lastAutoTable.finalY + 14;
@@ -708,7 +737,7 @@ export default function EventAccountsTab({ canEdit }: { canEdit: boolean }) {
     doc.setFont("helvetica", "bold");
     doc.setFontSize(9);
     doc.setTextColor(...INK);
-    doc.text(pdfSafe(`Total attendees: ${attendeeRows.length}`), margin, attendeeTotalY);
+    doc.text(pdfSafe(`Total attendees: ${attendeeRows.length}   Adults: ${attendeeCounts.adults}   Children: ${attendeeCounts.children}`), margin, attendeeTotalY);
 
     finish();
     await saveJsPdfToDevice(doc, `event-account-${event.name.toLowerCase().replace(/\s+/g, "-")}.pdf`);
@@ -1071,6 +1100,11 @@ export default function EventAccountsTab({ canEdit }: { canEdit: boolean }) {
                                   <tr key={g.id} className="border-t border-gold/10">
                                     <td className="px-2 py-1">
                                       {g.name || <span className="text-primary-foreground/80">TBC</span>}
+                                      {g.is_child && (
+                                        <span className="ml-2 px-1.5 py-0.5 rounded-sm text-[10px] font-semibold border border-gold/30 text-gold">
+                                          Child{g.age !== null && g.age !== undefined ? `, ${g.age}` : ""}
+                                        </span>
+                                      )}
                                       {canEdit ? (
                                         <>
                                           <button type="button" title="Toggle female"
@@ -1430,6 +1464,36 @@ export default function EventAccountsTab({ canEdit }: { canEdit: boolean }) {
                 <Label>Name (leave blank while TBC)</Label>
                 <Input aria-label="Name (leave blank while TBC)" value={guestDraft.name ?? ""} onChange={(e) => setGuestDraft({ ...guestDraft, name: e.target.value })} />
               </div>
+              <div>
+                <Label htmlFor="guest-ticket-type" className="font-sans">Ticket type</Label>
+                <Select
+                  value={guestDraft.is_child ? "child" : "adult"}
+                  onValueChange={(v) => setGuestDraft({ ...guestDraft, is_child: v === "child", age: v === "child" ? (guestDraft.age ?? "") : null })}
+                >
+                  <SelectTrigger id="guest-ticket-type" aria-label="Ticket type" className="min-h-[48px]"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="adult" className="min-h-[48px]">Adult</SelectItem>
+                    <SelectItem value="child" className="min-h-[48px]">Child (12 and under)</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              {guestDraft.is_child && (
+                <div>
+                  <Label htmlFor="guest-age" className="font-sans">Please give this child's age (12 and under).</Label>
+                  <Input
+                    id="guest-age"
+                    aria-label="Please give this child's age (12 and under)."
+                    type="number"
+                    min="0"
+                    max="12"
+                    step="1"
+                    required
+                    className="min-h-[48px]"
+                    value={guestDraft.age ?? ""}
+                    onChange={(e) => setGuestDraft({ ...guestDraft, age: e.target.value })}
+                  />
+                </div>
+              )}
               <div>
                 <Label>Seating preference</Label>
                 <Input aria-label="Seating preference" value={guestDraft.seating_preference ?? ""} onChange={(e) => setGuestDraft({ ...guestDraft, seating_preference: e.target.value })} />

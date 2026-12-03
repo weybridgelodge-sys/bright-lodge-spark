@@ -98,6 +98,16 @@ export function countedGuests<G extends { booking_id: string }>(guests: G[], boo
   return guests.filter((g) => ok.has(g.booking_id));
 }
 
+export const CHILD_AGE_MESSAGE = "Please give this child's age (12 and under).";
+
+/** Child ages are required whole numbers from 0 to 12; adult rows always save no age. */
+export function childAgeError(isChild: boolean, age: number | string | null | undefined): string | null {
+  if (!isChild) return null;
+  if (age === null || age === undefined || (typeof age === "string" && !age.trim())) return CHILD_AGE_MESSAGE;
+  const value = typeof age === "number" ? age : Number(age);
+  return Number.isInteger(value) && value >= 0 && value <= 12 ? null : CHILD_AGE_MESSAGE;
+}
+
 export type AttendeeGuest = {
   booking_id: string;
   name?: string | null;
@@ -107,6 +117,8 @@ export type AttendeeGuest = {
   seating_preference?: string | null;
   is_female?: boolean;
   is_vip?: boolean;
+  is_child?: boolean | null;
+  age?: number | null;
 };
 export type AttendeeBooking = ReportBooking & {
   id: string;
@@ -116,12 +128,23 @@ export type AttendeeBooking = ReportBooking & {
 };
 export type AttendeeRow = {
   name: string;
+  ticket: string;
+  age: string;
   bookedBy: string;
   lodge: string;
   menu: string;
   allergies: string;
   flags: string;
   wineSeating: string;
+  isChild: boolean;
+  ageValue: number | null;
+};
+export type ChildrenGiftRow = {
+  name: string;
+  age: string;
+  bookedBy: string;
+  allergies: string;
+  ageValue: number | null;
 };
 
 const nameParts = (name: string) => name.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -143,48 +166,61 @@ export function buildAttendeeRows(
     const status = (b.payment_status ?? "").trim().toLowerCase();
     return status !== "cancelled" && status !== "expired" && status !== "refunded" && countsForHeadcount(b, now);
   });
-  const namedGuests = new Map<string, AttendeeGuest[]>();
+  const guestsByBooking = new Map<string, AttendeeGuest[]>();
   for (const guest of countedGuests(guests, eligible, now)) {
-    if (!(guest.name ?? "").trim()) continue;
-    const rows = namedGuests.get(guest.booking_id) ?? [];
+    const rows = guestsByBooking.get(guest.booking_id) ?? [];
     rows.push(guest);
-    namedGuests.set(guest.booking_id, rows);
+    guestsByBooking.set(guest.booking_id, rows);
   }
 
   const rows: (AttendeeRow & { sortName: string })[] = [];
   for (const booking of eligible) {
-    const named = namedGuests.get(booking.id) ?? [];
+    const bookingGuests = guestsByBooking.get(booking.id) ?? [];
+    const named = bookingGuests.filter((guest) => (guest.name ?? "").trim());
+    const blank = bookingGuests.filter((guest) => !(guest.name ?? "").trim());
     const bookedBy = pdfSafe(booking.payer_name);
     const lodge = pdfSafe(lodgeDisplay(booking.lodge_label, hostingLodges, owningLodge));
-    for (const guest of named) {
-      const name = guest.name!.trim();
+    const rowForGuest = (guest: AttendeeGuest, rawName: string, sortName: string) => {
+      const isChild = guest.is_child === true;
+      const ageValue = isChild && typeof guest.age === "number" && Number.isFinite(guest.age) ? guest.age : null;
       const allergiesAndRequests = [
         (guest.allergies ?? "").trim(),
         guestRequestsPreview(booking.guest_requests),
       ].filter(Boolean).join("; ");
-      rows.push({
-        name: pdfSafe(name),
+      return {
+        name: pdfSafe(rawName),
+        ticket: isChild ? "Child (under 12)" : "Adult",
+        age: ageValue === null ? "" : String(ageValue),
         bookedBy,
         lodge,
         menu: pdfSafe((guest.menu_choice ?? "").trim()),
         allergies: pdfSafe(allergiesAndRequests),
         flags: pdfSafe([guest.is_female ? "F" : "", guest.is_vip ? "VIP" : ""].filter(Boolean).join(", ")),
         wineSeating: pdfSafe([(guest.wine_preorder ?? "").trim(), (guest.seating_preference ?? "").trim()].filter(Boolean).join("; ")),
-        sortName: name,
-      });
+        isChild,
+        ageValue,
+        sortName,
+      };
+    };
+    for (const guest of named) {
+      const name = guest.name!.trim();
+      rows.push(rowForGuest(guest, name, name));
     }
     const missing = Math.max(0, (booking.ticket_count ?? 0) - named.length);
     for (let i = 0; i < missing; i += 1) {
-      rows.push({
-        name: pdfSafe(`Guest of ${booking.payer_name} (name TBC)`),
-        bookedBy,
-        lodge,
-        menu: "",
-        allergies: "",
-        flags: "",
-        wineSeating: "",
-        sortName: "",
-      });
+      const blankGuest = blank[i];
+      const row = rowForGuest(
+        blankGuest ?? { booking_id: booking.id, is_child: false },
+        `Guest of ${booking.payer_name} (name TBC)`,
+        "",
+      );
+      // A completely blank stored guest has no known ticket type; a missing guest row defaults to Adult.
+      if (blankGuest && blankGuest.is_child == null) {
+        row.ticket = "";
+        row.age = "";
+        row.ageValue = null;
+      }
+      rows.push(row);
     }
   }
 
@@ -200,4 +236,26 @@ export function buildAttendeeRows(
       || compareText(a.bookedBy.toLowerCase(), b.bookedBy.toLowerCase())
       || compareText(a.name.toLowerCase(), b.name.toLowerCase());
   }).map(({ sortName: _sortName, ...row }) => row);
+}
+
+/** Santa-gift rows use the same counted attendees, with unknown ages after numbered ages. */
+export function buildChildrenGiftRows(rows: AttendeeRow[]): ChildrenGiftRow[] {
+  return rows.filter((row) => row.isChild).sort((a, b) => {
+    if ((a.ageValue === null) !== (b.ageValue === null)) return a.ageValue === null ? 1 : -1;
+    return (a.ageValue ?? 0) - (b.ageValue ?? 0)
+      || compareText(a.name.toLowerCase(), b.name.toLowerCase())
+      || compareText(a.bookedBy.toLowerCase(), b.bookedBy.toLowerCase());
+  }).map((row) => ({
+    name: row.name,
+    age: row.age,
+    bookedBy: row.bookedBy,
+    allergies: row.allergies,
+    ageValue: row.ageValue,
+  }));
+}
+
+/** Placeholders count as adults unless a stored blank guest explicitly says Child. */
+export function attendeeTypeCounts(rows: AttendeeRow[]): { adults: number; children: number } {
+  const children = rows.filter((row) => row.isChild).length;
+  return { adults: rows.length - children, children };
 }
