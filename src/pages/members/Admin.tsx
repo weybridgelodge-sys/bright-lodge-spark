@@ -88,6 +88,7 @@ type Profile = {
   town: string | null;
   county: string | null;
   postcode: string | null;
+  phone?: string | null;
   dietary_requirements?: string | null;
   created_at: string;
 };
@@ -132,6 +133,7 @@ const EMPTY_FORM = {
   town: "",
   county: "",
   postcode: "",
+  phone: "",
   dietary_requirements: "",
   ugle_reg_number: "",
   mmh_number: "",
@@ -364,6 +366,7 @@ export default function MembersAdmin() {
       town: p.town ?? "",
       county: p.county ?? "",
       postcode: p.postcode ?? "",
+      phone: p.phone ?? "",
       dietary_requirements: p.dietary_requirements ?? "",
       ugle_reg_number: p.ugle_reg_number ?? "",
       mmh_number: p.mmh_number ?? "",
@@ -434,6 +437,7 @@ export default function MembersAdmin() {
       town: form.town.trim() || null,
       county: form.county.trim() || null,
       postcode: form.postcode.trim() || null,
+      phone: form.phone.trim() || null,
       dietary_requirements: form.dietary_requirements.trim() || null,
       ugle_reg_number: form.ugle_reg_number.trim() || null,
       mmh_number: form.mmh_number.trim() || null,
@@ -747,7 +751,6 @@ export default function MembersAdmin() {
               />
             </label>
 
-
             <label className={`${labelCls} sm:col-span-6`}>
               Email address
               <input
@@ -756,6 +759,19 @@ export default function MembersAdmin() {
                 value={form.email}
                 onChange={(e) => setForm({ ...form, email: e.target.value })}
                 className={`mt-1 ${inputCls} normal-case tracking-normal text-primary-foreground`}
+              />
+            </label>
+
+            <label className={`${labelCls} sm:col-span-6`}>
+              Mobile phone
+              <input
+                type="tel"
+                inputMode="tel"
+                maxLength={40}
+                placeholder="07..."
+                value={form.phone}
+                onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                className={`mt-1 min-h-[44px] ${inputCls} normal-case tracking-normal text-primary-foreground`}
               />
             </label>
 

@@ -44,6 +44,7 @@ const Body = z.object({
   town: z.string().trim().max(80).optional().nullable(),
   county: z.string().trim().max(80).optional().nullable(),
   postcode: z.string().trim().max(20).optional().nullable(),
+  phone: z.string().trim().max(40).optional().nullable(),
   dietary_requirements: z.string().trim().max(500).optional().nullable(),
   // Grand Lodge Ref. No. — only admin/Secretary reach this function.
   ugle_reg_number: z.string().trim().max(40).optional().nullable(),
@@ -127,6 +128,9 @@ Deno.serve(async (req) => {
       town: b.town ?? null,
       county: b.county ?? null,
       postcode: b.postcode ?? null,
+      // Phone is written only when the caller sent the key, so a caller that
+      // omits phone never wipes an existing number.
+      ...(b.phone !== undefined ? { phone: b.phone || null } : {}),
       dietary_requirements: b.dietary_requirements ?? null,
       ugle_reg_number: b.ugle_reg_number ? b.ugle_reg_number : null,
       mmh_number: b.mmh_number ? b.mmh_number : null,
