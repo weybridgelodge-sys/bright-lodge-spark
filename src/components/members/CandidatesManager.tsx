@@ -28,11 +28,29 @@ const EMPTY: Omit<Candidate, "id" | "created_at" | "updated_at"> = {
   referral_source: null,
 };
 
+// Display-only filter. Initiated and withdrawn candidates stay on record (their
+// enquiry date, referral source, proposer and seconder feed the KPIs) but are
+// hidden from the pipeline list unless the user asks to see them.
+export const PIPELINE_HIDDEN_STAGES: CandidateStage[] = ["initiated", "withdrawn"];
+
+export function isPipelineHidden(stage: CandidateStage): boolean {
+  return PIPELINE_HIDDEN_STAGES.includes(stage);
+}
+
+export function filterPipelineCandidates<T extends { stage: CandidateStage }>(
+  rows: T[],
+  showAll: boolean,
+): T[] {
+  return showAll ? rows : rows.filter((r) => !isPipelineHidden(r.stage));
+}
+
 export default function CandidatesManager({ onChange }: { onChange?: () => void }) {
   const [rows, setRows] = useState<Candidate[]>([]);
   const [loading, setLoading] = useInitialLoading();
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState<typeof EMPTY>(EMPTY);
+  // Unchecked by default, resets on reload: no persistence.
+  const [showInactive, setShowInactive] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -83,6 +101,9 @@ export default function CandidatesManager({ onChange }: { onChange?: () => void 
     load();
     onChange?.();
   };
+
+  const visible = filterPipelineCandidates(rows, showInactive);
+  const hiddenCount = rows.length - visible.length;
 
   return (
     <div className="space-y-3">
@@ -162,15 +183,35 @@ export default function CandidatesManager({ onChange }: { onChange?: () => void 
         </div>
       )}
 
+      {!loading && rows.length > 0 && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <label className="flex min-h-[44px] cursor-pointer select-none items-center gap-2 text-xs text-primary-foreground">
+            <input
+              type="checkbox"
+              checked={showInactive}
+              onChange={(e) => setShowInactive(e.target.checked)}
+              className="h-5 w-5 shrink-0 accent-gold"
+            />
+            Show initiated and withdrawn
+          </label>
+          <p className="text-[11px] text-primary-foreground/80">
+            Showing {visible.length}
+            {!showInactive && hiddenCount > 0 && ` (${hiddenCount} hidden)`}
+          </p>
+        </div>
+      )}
+
       {loading ? (
         <p className="text-sm text-primary-foreground/80">Loading…</p>
-      ) : rows.length === 0 ? (
+      ) : visible.length === 0 ? (
         <p className="text-sm text-primary-foreground/80 italic">
-          No candidates yet. Add the first prospective brother above.
+          {rows.length === 0
+            ? "No candidates yet. Add the first prospective brother above."
+            : `No active candidates — all ${rows.length} on record ${rows.length === 1 ? "is" : "are"} initiated or withdrawn. Tick the box above to see them.`}
         </p>
       ) : (
         <div className="space-y-2">
-          {rows.map((c) => (
+          {visible.map((c) => (
             <div
               key={c.id}
               id={`candidate-${c.id}`}
