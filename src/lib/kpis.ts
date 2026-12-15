@@ -878,19 +878,37 @@ function attendedMemberIds(eng: EngagementBundle, meetingIds: Set<string>): Set<
   return out;
 }
 
-/** Active = attended at least one of the last `window` occurred meetings. */
+/** Active = attended at least one eligible meeting in the last `window` occurred meetings. */
 export function activeVsInactive(members: KpiMember[], eng: EngagementBundle, window = 6) {
   const recent = eng.meetings.slice(-window);
-  const ids = new Set(recent.map((m) => m.id));
-  const attended = attendedMemberIds(eng, ids);
   const subscribing = members.filter((m) => m.status === "active" && !m.is_honorary_member);
-  const active = subscribing.filter((m) => attended.has(m.id));
-  const inactive = subscribing.filter((m) => !attended.has(m.id));
+  const active: KpiMember[] = [];
+  const inactive: KpiMember[] = [];
+  const newMembers: KpiMember[] = [];
+
+  for (const m of subscribing) {
+    const init = m.initiation_date?.slice(0, 10) || null;
+    const joined = m.joined_lodge_date?.slice(0, 10) || null;
+    const startDate = init && joined ? (init > joined ? init : joined) : init ?? joined;
+    const eligible = startDate
+      ? recent.filter((mt) => mt.meeting_date.slice(0, 10) > startDate)
+      : recent;
+    if (eligible.length === 0) {
+      newMembers.push(m);
+      continue;
+    }
+    const eligibleIds = new Set(eligible.map((mt) => mt.id));
+    if (attendedMemberIds(eng, eligibleIds).has(m.id)) active.push(m);
+    else inactive.push(m);
+  }
+
+  const eligibleCount = active.length + inactive.length;
   return {
     meetingsConsidered: recent.length,
     active,
     inactive,
-    activePct: subscribing.length ? Math.round((active.length / subscribing.length) * 100) : 0,
+    newMembers,
+    activePct: eligibleCount ? Math.round((active.length / eligibleCount) * 100) : 0,
   };
 }
 
