@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import MembersLayout from "@/components/members/MembersLayout";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
-import { Check, X, ShieldPlus, ShieldMinus, Plus, Trash2, Pencil, HeartHandshake, FileCheck, Download } from "lucide-react";
+import { Check, X, ShieldPlus, ShieldMinus, Plus, Trash2, Pencil, HeartHandshake, FileCheck, Download, MailPlus } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { formatMemberLine } from "@/lib/summons";
 import { useNavigate } from "react-router-dom";
@@ -147,6 +147,9 @@ export default function MembersAdmin() {
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [roles, setRoles] = useState<Role[]>([]);
   const [lastSignIn, setLastSignIn] = useState<Record<string, string | null>>({});
+  // Ids of members invited but never claimed (ids only; no sign-in data reaches the browser).
+  const [unclaimed, setUnclaimed] = useState<Set<string>>(new Set());
+  const [resendingId, setResendingId] = useState<string | null>(null);
   const [notices, setNotices] = useState<Notice[]>([]);
   const [tab, setTab] = useState<"users" | "add" | "import" | "notices">("users");
   // Use ordinary elements on phones: changing table cells to grid/block can
@@ -225,6 +228,21 @@ export default function MembersAdmin() {
       lmap[row.user_id] = row.last_sign_in_at;
     }
     setLastSignIn(lmap);
+    const { data: uc } = await (supabase as any).rpc("get_unclaimed_member_ids");
+    setUnclaimed(new Set(((uc as string[]) ?? []).filter(Boolean)));
+  };
+
+  const resendInvite = async (p: Profile) => {
+    if (resendingId) return;
+    setResendingId(p.id);
+    const { data, error } = await supabase.functions.invoke("admin-resend-invite", { body: { id: p.id } });
+    setResendingId(null);
+    if (error || (data as any)?.error) {
+      toast.error(await readFunctionError(error, data, "Could not send the invite"));
+      load();
+      return;
+    }
+    toast.success(`Invite sent to ${(data as any)?.email ?? p.email}`);
   };
   useEffect(() => {
     load();
@@ -532,6 +550,9 @@ export default function MembersAdmin() {
                   <MemberCell className="block col-span-2 min-w-0 lg:table-cell lg:p-3">
                     <p data-member-name className="font-medium text-primary-foreground break-words [overflow-wrap:anywhere]">{formatMemberLine(p as any) || "(No name)"}</p>
                     <p data-member-email className="text-xs text-primary-foreground/80 lg:text-primary-foreground/80 break-words [overflow-wrap:anywhere]">{p.email}</p>
+                    {unclaimed.has(p.id) && (
+                      <p data-member-unclaimed className="mt-1 text-xs font-sans text-amber-400">Invite not claimed</p>
+                    )}
                     {(p.provincial_rank || p.grand_rank) && (
                       <p data-member-rank className="text-xs text-primary-foreground/80 lg:text-[11px] lg:text-primary-foreground/80 mt-1 break-words [overflow-wrap:anywhere]">
                         {p.grand_rank ? `Grand: ${p.grand_rank}` : `Prov: ${p.provincial_rank}`}
@@ -580,6 +601,18 @@ export default function MembersAdmin() {
                       >
                         <Pencil className="w-4 h-4" />
                       </Button>
+                      {unclaimed.has(p.id) && (
+                        <Button variant="ghost"
+                          onClick={() => resendInvite(p)}
+                          disabled={resendingId === p.id}
+                          className="min-h-[48px] h-auto inline-flex items-center justify-center gap-1.5 px-2 py-1.5 text-xs font-sans text-gold hover:text-gold hover:bg-gold/10 rounded-sm"
+                          aria-label={`Resend invite to ${p.full_name || p.email}`}
+                          title="Resend invite"
+                        >
+                          <MailPlus className="w-4 h-4" aria-hidden="true" />
+                          {resendingId === p.id ? "Sending…" : "Resend invite"}
+                        </Button>
+                      )}
                       {(isAdmin || user?.id !== p.id) && p.status !== "active" && (
                         <Button variant="ghost" size="icon"
                           onClick={() => setStatus(p.id, "active")}

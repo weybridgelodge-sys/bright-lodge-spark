@@ -8017,6 +8017,10 @@ export type Database = {
           id: string
         }[]
       }
+      get_unclaimed_member_ids: {
+        Args: Record<PropertyKey, never>
+        Returns: string[]
+      }
       get_unit_setup: { Args: Record<PropertyKey, never>; Returns: Json }
       get_upcoming_public_meetings: {
         Args: Record<PropertyKey, never>

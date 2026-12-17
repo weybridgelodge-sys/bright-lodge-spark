@@ -1331,6 +1331,13 @@
       "when": 1793046833736,
       "tag": "0189_0189_unit_settings_bank_details_read",
       "breakpoints": true
+    },
+    {
+      "idx": 190,
+      "version": "7",
+      "when": 1797524276917,
+      "tag": "0190_get_unclaimed_member_ids",
+      "breakpoints": true
     }
   ]
 }
