@@ -1,5 +1,5 @@
 import { loadDocIdentity, docTitle, docSubtitle, docFileName, docGroupName } from "@/lib/docIdentity";
-import { nextMeetingNotice, applyBallotOnly, isBallotOnlyTicked } from "@/lib/summonsNotices";
+import { nextMeetingNotice, applyBallotOnly, isBallotOnlyTicked, SUMMONS_MEETING_TYPES, meetingTypeFromEventTitle } from "@/lib/summonsNotices";
 import { useEffect, useMemo, useState } from "react";
 import MembersLayout from "@/components/members/MembersLayout";
 import { useAuth } from "@/hooks/useAuth";
@@ -625,7 +625,7 @@ function NewSummonsTab({ editingId, onDoneEditing }: { editingId: string | null;
       meeting_date: iso,
       meeting_time: time,
       dress_code: ev.dress_code ?? s.dress_code,
-      meeting_type: /install/i.test(ev.title) ? "Installation" : /emerg/i.test(ev.title) ? "Emergency" : "Regular",
+      meeting_type: meetingTypeFromEventTitle(ev.title),
     }));
     // Try matching festive board record on same date
     const fb = festive.find((f) => f.meeting_date === iso);
@@ -923,9 +923,9 @@ function NewSummonsTab({ editingId, onDoneEditing }: { editingId: string | null;
           <div>
             <Label>Meeting type</Label>
             <Select value={summons.meeting_type ?? "Regular"} onValueChange={(v) => setSummons({ ...summons, meeting_type: v })}>
-              <SelectTrigger aria-label="Meeting type"><SelectValue /></SelectTrigger>
+              <SelectTrigger aria-label="Meeting type" className="min-h-11"><SelectValue /></SelectTrigger>
               <SelectContent>
-                {["Regular","Installation","Emergency"].map((t) => <SelectItem key={t} value={t}>{t}</SelectItem>)}
+                {SUMMONS_MEETING_TYPES.map((t) => <SelectItem key={t} value={t}>{t}</SelectItem>)}
               </SelectContent>
             </Select>
           </div>

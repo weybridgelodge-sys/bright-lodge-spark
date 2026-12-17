@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { nextMeetingNotice, candidateHeading, printAgendaLabel } from "@/lib/summonsNotices";
+import { nextMeetingNotice, candidateHeading, printAgendaLabel, SUMMONS_MEETING_TYPES, meetingTypeFromEventTitle } from "@/lib/summonsNotices";
 import { AGENDA_PRESETS, candidateAgendaLabel, type Candidate } from "@/lib/summons";
 
 const register = [
@@ -112,5 +112,18 @@ describe("ballot-only tick box (JOB L)", () => {
     const unticked = applyBallotOnly(garcia, ticked, false, lbl, others);
     expect(unticked.find((x) => x.id === "g9")!.label).toBe(dec()[8].label);
     expect(unticked).toHaveLength(12);
+  });
+});
+
+describe("summons meeting type options and title mapping", () => {
+  it("includes Dispensation after Emergency and keeps Emergency", () => {
+    expect(SUMMONS_MEETING_TYPES).toEqual(["Regular", "Installation", "Emergency", "Dispensation"]);
+  });
+  it("maps event titles to Installation, Emergency, Dispensation, or Regular", () => {
+    expect(meetingTypeFromEventTitle("Installation Meeting")).toBe("Installation");
+    expect(meetingTypeFromEventTitle("Emergency Meeting")).toBe("Emergency");
+    expect(meetingTypeFromEventTitle("Meeting by Dispensation")).toBe("Dispensation");
+    expect(meetingTypeFromEventTitle("Dispensation — Initiation")).toBe("Dispensation");
+    expect(meetingTypeFromEventTitle("Regular Lodge Meeting")).toBe("Regular");
   });
 });

@@ -9,6 +9,17 @@ export type RegisterMeeting = { meeting_date: string; meeting_type: string | nul
 const REGULAR = new Set(["regular", "installation"]);
 const IRREGULAR_LABEL: Record<string, string> = { dispensation: "A meeting by dispensation", emergency: "An emergency meeting" };
 
+export const SUMMONS_MEETING_TYPES = ["Regular", "Installation", "Emergency", "Dispensation"] as const;
+export type SummonsMeetingType = (typeof SUMMONS_MEETING_TYPES)[number];
+
+/** Derive the summons meeting type from an event title. */
+export function meetingTypeFromEventTitle(title: string): SummonsMeetingType {
+  if (/install/i.test(title)) return "Installation";
+  if (/emerg/i.test(title)) return "Emergency";
+  if (/dispens/i.test(title)) return "Dispensation";
+  return "Regular";
+}
+
 export function formatLongDate(iso: string): string {
   const d = new Date(`${iso.slice(0, 10)}T12:00:00Z`);
   return d.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
