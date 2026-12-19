@@ -19,6 +19,7 @@ type Meeting = {
   id: string;
   meeting_date: string;
   meeting_type: string;
+  cancelled_at: string | null;
 };
 
 type AttRow = {
@@ -426,7 +427,11 @@ function MeetingPanel({
           {new Date(meeting.meeting_date).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}
           <span className="text-primary-foreground/80 text-sm ml-2">{meetingTypeLabel(meeting.meeting_type)}</span>
         </h3>
-        {fullyReconciled ? (
+        {meeting.cancelled_at ? (
+          <Badge variant="outline" className="border-primary-foreground/30 text-primary-foreground/70">
+            Cancelled
+          </Badge>
+        ) : fullyReconciled ? (
           <Badge variant="outline" className="border-emerald-500/60 text-emerald-300">
             <Check className="w-3.5 h-3.5 mr-1" /> Meeting fully reconciled
           </Badge>
@@ -620,11 +625,12 @@ export default function DiningReconciliationTab({
   const [bookings, setBookings] = useState<BookingRow[]>([]);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [loading, setLoading] = useState(true);
+  const [showCancelled, setShowCancelled] = useState(false);
 
   const load = async () => {
     setLoading(true);
     const [m, a, i, b] = await Promise.all([
-      supabase.from("festive_board_meetings" as any).select("id,meeting_date,meeting_type").order("meeting_date", { ascending: false }),
+      supabase.from("festive_board_meetings" as any).select("id,meeting_date,meeting_type,cancelled_at").order("meeting_date", { ascending: false }),
       supabase.from("festive_board_attendance" as any).select("meeting_id,member_id,visitor_lodge_name,attendance_status,payment_method,amount_pence,is_meeting_only"),
       supabase.from("treasurer_dining_invoices" as any).select("*"),
       supabase.from("bookings" as any).select("id,meeting_id,payment_status,contact_name,event_label,paid_at,subtotal_pence,fee_pence,total_pence,stripe_fee_pence,stripe_net_pence,stripe_payment_intent_id,journal_entry_id"),
@@ -662,6 +668,15 @@ export default function DiningReconciliationTab({
 
   const invMap = useMemo(() => new Map(invoices.map((i) => [i.meeting_id, i])), [invoices]);
 
+  const hasMeetingRecords = (meeting: Meeting) =>
+    (byMeeting.get(meeting.id)?.length ?? 0) > 0 ||
+    (bookingsByMeeting.get(meeting.id)?.length ?? 0) > 0 ||
+    invMap.has(meeting.id);
+  const hiddenCancelledMeetings = meetings.filter((meeting) => meeting.cancelled_at && !hasMeetingRecords(meeting));
+  const visibleMeetings = meetings.filter(
+    (meeting) => !meeting.cancelled_at || hasMeetingRecords(meeting) || showCancelled
+  );
+
   if (loading) {
     return <p className="text-primary-foreground/80"><Loader2 className="w-4 h-4 mr-1 inline animate-spin" /> Loading…</p>;
   }
@@ -672,8 +687,20 @@ export default function DiningReconciliationTab({
         Dining headcounts are derived from the Festive Board Register (booked or attended, dining only — meeting-only attendees are excluded).
         Enter the GMC invoice figures to check them against the register and post the invoice to the ledger.
       </p>
-      {meetings.length === 0 && <p className="text-primary-foreground/80">No Festive Board meetings recorded.</p>}
-      {meetings.map((m) => (
+      {hiddenCancelledMeetings.length > 0 && (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          aria-pressed={showCancelled}
+          className="min-h-11 sm:min-h-0"
+          onClick={() => setShowCancelled((current) => !current)}
+        >
+          Show cancelled meetings ({hiddenCancelledMeetings.length})
+        </Button>
+      )}
+      {visibleMeetings.length === 0 && <p className="text-primary-foreground/80">No Festive Board meetings recorded.</p>}
+      {visibleMeetings.map((m) => (
         <MeetingPanel
           key={m.id}
           meeting={m}
