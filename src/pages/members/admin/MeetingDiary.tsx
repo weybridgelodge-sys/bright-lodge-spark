@@ -1,7 +1,7 @@
 // KPI dashboard / Members — Installation rule and meeting diary (Admin / current Secretary).
 // Reuses installation_rule_settings, officer_installation_dates and the
 // festive_board_meetings register; every write is audited by DB triggers.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import MembersLayout from "@/components/members/MembersLayout";
 import { useAuth } from "@/hooks/useAuth";
@@ -197,6 +197,21 @@ function Inner() {
     load();
   };
 
+  // Delete is for cancelled meetings only; diary_delete_meeting refuses any meeting with records.
+  const [del, setDel] = useState<Meeting | null>(null);
+  const [delError, setDelError] = useState("");
+  const delOpener = useRef<HTMLElement | null>(null); // focus returns here when the dialog closes
+  const confirmDelete = async () => {
+    if (!del || busy) return;
+    setBusy(true);
+    const { error } = await supabase.rpc("diary_delete_meeting" as any, { _meeting_id: del.id } as any);
+    setBusy(false);
+    if (error) { setDelError(error.message || "The meeting could not be deleted."); return; }
+    toast.success("Cancelled meeting deleted");
+    setDel(null);
+    load();
+  };
+
   // ---- Per-month schedule ----
   const saved = series.find((x) => x.active && Array.isArray(x.schedule) && x.schedule.length);
   const [sched, setSched] = useState<ScheduleMonth[] | null>(null);
@@ -340,7 +355,7 @@ function Inner() {
 
         <section className={card} aria-labelledby="mt-h">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-            <h2 id="mt-h" className="font-serif text-gold text-lg">Meetings</h2>
+            <h2 id="mt-h" tabIndex={-1} className="font-serif text-gold text-lg focus:outline-none">Meetings</h2>
             <div className="flex flex-wrap gap-2">
               <Button variant="outline" className="min-h-[44px] border-gold/50 text-gold bg-transparent hover:bg-gold/10 hover:text-gold" onClick={() => setShowPast((v) => !v)}>
                 {showPast ? "Hide past" : "Show past"}
@@ -360,9 +375,11 @@ function Inner() {
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  {m.cancelled_at ? (
+                  {m.cancelled_at ? (<>
                     <Button variant="outline" className="min-h-[44px] border-gold/50 text-gold bg-transparent hover:bg-gold/10 hover:text-gold" disabled={busy} onClick={() => restore(m)}>Restore</Button>
-                  ) : (<>
+                    <Button variant="outline" className="min-h-[48px] border-destructive/60 text-destructive-foreground bg-transparent hover:bg-destructive/20 hover:text-destructive-foreground" disabled={busy}
+                      aria-label={`Delete cancelled meeting ${fmt(m.meeting_date)}`} onClick={(e) => { delOpener.current = e.currentTarget; setDelError(""); setDel(m); }}>Delete</Button>
+                  </>) : (<>
                     <Button variant="outline" className="min-h-[44px] border-gold/50 text-gold bg-transparent hover:bg-gold/10 hover:text-gold" onClick={() => openAction("move", m)}>Move</Button>
                     <Button variant="outline" className="min-h-[44px] border-destructive/60 text-destructive-foreground bg-transparent hover:bg-destructive/20 hover:text-destructive-foreground" onClick={() => openAction("drop", m)}>Drop</Button>
                     <Button variant="outline" className="min-h-[44px] border-gold/50 text-gold bg-transparent hover:bg-gold/10 hover:text-gold" aria-label={`Website label for ${fmt(m.meeting_date)}`} onClick={() => openAction("label", m)}>Website label</Button>
@@ -532,6 +549,25 @@ function Inner() {
               disabled={busy || (action?.kind === "move" && !movePlan?.ok) || (action?.kind === "add" && (!/^\d{4}-\d{2}-\d{2}$/.test(newDate) || addClash))}
               onClick={runAction}>
               {busy ? "Saving…" : action?.kind === "drop" ? "Cancel meeting" : "Confirm"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!del} onOpenChange={(o) => !busy && !o && setDel(null)}>
+        <DialogContent className="bg-navy border-gold/30 text-cream max-w-[calc(100vw-1rem)] sm:max-w-lg max-h-[90vh] overflow-y-auto"
+          onCloseAutoFocus={(e) => { e.preventDefault(); (delOpener.current?.isConnected ? delOpener.current : document.getElementById("mt-h"))?.focus(); }}>
+          <DialogHeader>
+            <DialogTitle className="font-serif text-gold">Delete cancelled meeting</DialogTitle>
+            <DialogDescription className="text-cream/90 break-words">
+              {del ? `Delete ${fmt(del.meeting_date)}, ${typeLabel(del.meeting_type)} (cancelled: ${del.cancel_reason || "no reason given"})? This cannot be undone.` : ""}
+            </DialogDescription>
+          </DialogHeader>
+          {delError && <p role="alert" className="rounded-sm border border-destructive/60 p-3 text-sm break-words">{delError} The meeting is still in the diary.</p>}
+          <DialogFooter className="gap-2 flex-col-reverse sm:flex-row">
+            <Button variant="ghost" className="min-h-[48px]" disabled={busy} onClick={() => setDel(null)}>Keep</Button>
+            <Button variant="outline" className="min-h-[48px] border-destructive/60 text-destructive-foreground bg-transparent hover:bg-destructive/20 hover:text-destructive-foreground" disabled={busy} onClick={confirmDelete}>
+              {busy ? "Deleting…" : "Delete"}
             </Button>
           </DialogFooter>
         </DialogContent>

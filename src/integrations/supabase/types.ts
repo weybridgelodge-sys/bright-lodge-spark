@@ -7801,6 +7801,10 @@ export type Database = {
         Args: { _meeting_id: string; _reason?: string }
         Returns: undefined
       }
+      diary_delete_meeting: {
+        Args: { _meeting_id: string }
+        Returns: undefined
+      }
       diary_move_meeting: {
         Args: { _meeting_id: string; _new_date: string }
         Returns: undefined

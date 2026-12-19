@@ -23,7 +23,7 @@
 - Event module tables: public read via is_event_published(), writes via can_write_event_content(), copies via duplicate_event_content(). Why: drafts hidden, copies atomic.
 - Manual membership enquiries are inserted only via add_manual_enquiry (admin/Secretary/Asst Sec, request_id idempotent, created_by audit); no table INSERT policy. Why: public Join Us insert path stays server-only.
 - Masonic year = Installation to day before next (_shared/masonicYear.ts; rule, stored dates override); KPI Movement uses member_status_history; new tables carry unit_id. Why: multi-lodge-ready, accurate movement.
-- Diary: festive_board_meetings via diary_* RPCs; cancel, never delete; only regular/installation scheduled from meeting_series. Why: one register.
+- Diary: festive_board_meetings via diary_* RPCs; cancel; delete only via diary_delete_meeting (cancelled, no records); only regular/installation scheduled from meeting_series. Why: one register.
 - Every new/changed screen: 320px test (worst-case data) + axe (helpers/axe, contrast always on); fieldCls tokens; 44px targets; report scanned/unscanned.
 - Events: calendars publicEventCalendar+member-calendar-feed; pricing eventPricing; form BookingCore. Why: one rule.
 - Accounts are created only by admin/Secretary via inviteUserByEmail (admin-invite-member, admin-import-members); public sign-up is disabled and magic links use shouldCreateUser:false. New sign-ins take their unit only from server-written pending_account_units (caller's own profile unit, _shared/pendingAccountUnit) or server app_metadata; handle_new_user refuses otherwise (no_membership_for_account → Login 'no membership' message). Why: no account for an unverified identity, no default lodge.

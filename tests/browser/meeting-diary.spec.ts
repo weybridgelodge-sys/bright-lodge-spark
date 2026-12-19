@@ -97,4 +97,53 @@ test("Meeting diary has no overflow at 320px", { timeout: 90_000 }, async ({ pag
   await expectNoAxeViolations(page, "label dialog");
   const box = await input.boundingBox();
   expect(box!.height).toBeGreaterThanOrEqual(44);
+  await ld.getByRole("button", { name: "Back" }).click();
+
+  // Guarded Delete: cancelled rows only, confirmation dialog, refusal shown, keyboard reachable.
+  let refuse = true; const deleteCalls: unknown[] = [];
+  await page.route("**/rest/v1/rpc/diary_delete_meeting**", (r) => {
+    deleteCalls.push(r.request().postDataJSON());
+    return refuse
+      ? r.fulfill({ status: 400, json: { message: "This meeting has records, so it cannot be deleted. Restore it instead." } })
+      : r.fulfill({ status: 204, body: "" });
+  });
+  const delBtns = page.getByRole("button", { name: /^Delete cancelled meeting / });
+  await expect(delBtns).toHaveCount(1);
+  const delBtn = page.getByRole("button", { name: "Delete cancelled meeting 16 Feb 2028", exact: true });
+  const cancelledRow = page.getByTestId("diary-meetings").getByRole("listitem").filter({ hasText: "Cancelled: Venue unavailable" });
+  await expect(cancelledRow.getByRole("button", { name: "Restore" })).toBeVisible();
+  expect((await delBtn.boundingBox())!.height).toBeGreaterThanOrEqual(48);
+  await delBtn.hover();
+  await expectNoAxeViolations(page, "hovered delete button");
+  await delBtn.focus();
+  await expectNoAxeViolations(page, "focused delete button");
+  await page.keyboard.press("Enter");
+  const dd = page.getByRole("dialog", { name: "Delete cancelled meeting" });
+  await expect(dd).toContainText("Delete 16 Feb 2028, Emergency (cancelled: Venue unavailable because of the extended refurbishment of the main temple and dining room)? This cannot be undone.");
+  await check("delete dialog");
+  await expectNoAxeViolations(page, "delete dialog");
+  for (const name of ["Delete", "Keep"]) expect((await dd.getByRole("button", { name, exact: true }).boundingBox())!.height).toBeGreaterThanOrEqual(48);
+  expect(deleteCalls).toEqual([]);
+  await page.keyboard.press("Escape");
+  await expect(dd).toHaveCount(0);
+  await expect(delBtn).toBeFocused();
+  expect(deleteCalls).toEqual([]);
+  await delBtn.click();
+  await dd.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(dd.getByRole("alert")).toContainText("This meeting has records, so it cannot be deleted. Restore it instead. The meeting is still in the diary.");
+  expect(deleteCalls).toEqual([{ _meeting_id: "m3" }]);
+  await check("delete refused");
+  await expectNoAxeViolations(page, "delete refused");
+  await page.screenshot({ path: "/tmp/browser/diary-delete-320.png" });
+  await dd.getByRole("button", { name: "Keep", exact: true }).click();
+  await expect(cancelledRow).toBeVisible();
+  refuse = false;
+  await page.unroute("**/rest/v1/festive_board_meetings**");
+  await page.route("**/rest/v1/festive_board_meetings**", (r) => r.fulfill({ json: meetings.filter((m) => m.id !== "m3") }));
+  await delBtn.click();
+  await dd.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(page.getByText("Cancelled meeting deleted")).toBeVisible();
+  await expect(cancelledRow).toHaveCount(0);
+  await expect(delBtns).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Meetings", exact: true })).toBeFocused();
 });
